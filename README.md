@@ -17,6 +17,29 @@ openai:...        ...           ...             ...          ...
 gemini:...        ...           ...             ...          ...
 ```
 
+## Results
+
+First run: 19 Dec 2026, one attempt per task, on a GitHub Actions runner with the Docker sandbox.
+
+| model | arabic_normalize | lru_cache | parse_duration | tasks solved | avg latency | tokens in / out* |
+|---|---|---|---|---|---|---|
+| gemini-3.6-flash | 21/21 | 19/19 | 39/39 | **3/3** | 89 s | 1,487 / 19,878 |
+
+\* Output tokens include the model's hidden reasoning.
+
+**What I learned**
+
+- Gemini 3.6 Flash solved all three tasks on the first try, including the Arabic Unicode edge
+  cases (presentation-form ligatures, Quranic marks, Arabic-Indic digits) that depend on doing
+  the steps in the right order.
+- It thinks a lot: 72–104 seconds per task, and up to ~10.9k output tokens for a small parsing
+  function, far more than the code itself needs.
+- In my first version the output limit was 4,096 tokens. With that limit, **2 of 3 answers were cut
+  off before any code appeared**, because the model used the budget on hidden reasoning. A
+  benchmark that doesn't budget for reasoning makes thinking models look like they failed when
+  they didn't. The tool now reports these as `truncated` instead of wrong.
+- Claude and ChatGPT results: coming next.
+
 ## Features
 
 - **Three providers, no SDKs.** Calls the Anthropic, OpenAI and Gemini HTTP APIs directly with the
