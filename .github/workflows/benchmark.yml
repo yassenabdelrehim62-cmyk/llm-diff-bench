@@ -1,0 +1,62 @@
+name: Run benchmark
+
+# Start it from the Actions tab (works from a phone): Actions -> Run benchmark -> Run workflow.
+# Add your API keys first under Settings -> Secrets and variables -> Actions:
+#   ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY
+# Providers without a key simply show "api_error" in the results.
+
+on:
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Providers (comma-separated)"
+        default: "claude,chatgpt,gemini"
+      only:
+        description: "Only these tasks (comma-separated, empty = all)"
+        default: ""
+      models:
+        description: "Model overrides, space-separated, e.g. openai=gpt-6.2-sol gemini=gemini-3.8-flash"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PROVIDERS: ${{ inputs.providers }}
+          ONLY: ${{ inputs.only }}
+          MODELS: ${{ inputs.models }}
+        run: |
+          args=(run --docker --providers "$PROVIDERS" --json results.json --markdown results.md -v)
+          [ -n "$ONLY" ] && args+=(--only "$ONLY")
+          for m in $MODELS; do args+=(--model "$m"); done
+          llm-diff-bench "${args[@]}" | tee results.txt
+      - name: Show results on the run page
+        if: always()
+        run: |
+          [ -f results.md ] && cat results.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f results.txt ]; then
+            { echo; echo "<details><summary>Full log (test output for failures)</summary>"; echo; echo '```'; cat results.txt; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-results
+          path: |
+            results.json
+            results.md
+            results.txt
+          if-no-files-found: ignore
