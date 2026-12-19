@@ -9,14 +9,15 @@ from llm_diff_bench.runner import build_prompt, evaluate, run_benchmark
 class Scripted(Provider):
     name = "scripted"
 
-    def __init__(self, reply=None, error=None):
+    def __init__(self, reply=None, error=None, truncated=False):
         super().__init__("v1")
-        self.reply, self.error = reply, error
+        self.reply, self.error, self.truncated = reply, error, truncated
 
     def complete(self, prompt, task):
         if self.error:
             raise ProviderError(self.error)
-        return Completion(self.reply, latency_s=1.234, input_tokens=100, output_tokens=50)
+        return Completion(self.reply, latency_s=1.234, input_tokens=100, output_tokens=50,
+                          truncated=self.truncated, finish_reason="MAX_TOKENS" if self.truncated else "STOP")
 
 
 def test_prompt_contains_task_and_starter(lru_task):
@@ -32,6 +33,16 @@ def test_evaluate_solved(lru_task):
 def test_evaluate_no_code(lru_task):
     r = evaluate(lru_task, Scripted("Sorry, I cannot do that."))
     assert r.status == "no_code" and not r.solved
+
+
+def test_evaluate_truncated_is_reported_not_graded(lru_task):
+    r = evaluate(lru_task, Scripted("```python\nclass LRUCache:\n    def __init", truncated=True))
+    assert r.status == "truncated" and "output-token limit" in r.detail and r.total == 0
+
+
+def test_no_code_detail_shows_reply_start(lru_task):
+    r = evaluate(lru_task, Scripted("I would approach this by..."))
+    assert "I would approach this by" in r.detail
 
 
 def test_evaluate_api_error(lru_task):

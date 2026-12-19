@@ -30,3 +30,11 @@ def test_accepts_py_tag_and_untagged_blocks():
 
 def test_tag_with_trailing_info():
     assert extract_code("```python title=lru.py\nq = 4\n```") == "q = 4\n"
+
+
+def test_unclosed_fence_is_used_when_nothing_else():
+    assert extract_code("Here you go:\n```python\ndef f():\n    return 1\n") == "def f():\n    return 1\n"
+
+
+def test_empty_unclosed_fence_is_no_code():
+    assert extract_code("Sure!\n```python\n") is None

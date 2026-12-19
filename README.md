@@ -61,6 +61,14 @@ providers used for checking tasks: `oracle` (answers with the reference solution
 Model names change often. Override them with `--model provider=name` or with the
 `LDB_ANTHROPIC_MODEL`, `LDB_OPENAI_MODEL` and `LDB_GEMINI_MODEL` environment variables.
 
+"Thinking" models (Gemini 3.x, OpenAI reasoning models) spend part of their output budget on
+hidden reasoning. The tool gives them a generous limit and counts the hidden reasoning in the
+output tokens. If a reply still runs out of room, it is reported as `truncated` (not as a wrong
+answer), and you can raise the limit with `LDB_MAX_OUTPUT_TOKENS`.
+
+Result statuses: `ok` (graded by the tests), `truncated`, `no_code` (the reply had no code block),
+`api_error`, `timeout`. `--json` output also keeps each raw reply, so failures can be inspected.
+
 > **Safety note:** without `--docker`, model-written code runs directly on your machine. Use
 > `--docker` whenever you run real models.
 

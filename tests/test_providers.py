@@ -55,6 +55,41 @@ def test_gemini_request_and_reply(lru_task):
     assert c.text == "ab" and (c.input_tokens, c.output_tokens) == (4, 2)
 
 
+def test_gemini_thinking_tokens_and_truncation(lru_task):
+    t = FakeTransport({
+        "candidates": [{
+            "content": {"parts": [{"text": "plan...", "thought": True}, {"text": "```python\nx = 1"}]},
+            "finishReason": "MAX_TOKENS",
+        }],
+        "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 160, "thoughtsTokenCount": 3900},
+    })
+    c = GeminiProvider(api_key="k", transport=t).complete("hi", lru_task)
+    assert c.text == "```python\nx = 1"          # thought parts are not part of the answer
+    assert c.output_tokens == 4060 and c.reasoning_tokens == 3900
+    assert c.truncated and c.finish_reason == "MAX_TOKENS"
+
+
+def test_gemini_budget_is_large_enough_for_thinking(monkeypatch):
+    monkeypatch.delenv("LDB_MAX_OUTPUT_TOKENS", raising=False)
+    _, _, body = GeminiProvider(api_key="k").build_request("hi")
+    assert body["generationConfig"]["maxOutputTokens"] >= 32000
+    monkeypatch.setenv("LDB_MAX_OUTPUT_TOKENS", "1234")
+    _, _, body = GeminiProvider(api_key="k").build_request("hi")
+    assert body["generationConfig"]["maxOutputTokens"] == 1234
+
+
+def test_truncation_flags_for_anthropic_and_openai(lru_task):
+    a = AnthropicProvider(api_key="k", transport=FakeTransport(
+        {"content": [{"type": "text", "text": "x"}], "stop_reason": "max_tokens", "usage": {}}))
+    assert a.complete("hi", lru_task).truncated
+    o = OpenAIProvider(api_key="k", transport=FakeTransport({
+        "choices": [{"message": {"content": "x"}, "finish_reason": "length"}],
+        "usage": {"completion_tokens": 9, "completion_tokens_details": {"reasoning_tokens": 7}},
+    }))
+    c = o.complete("hi", lru_task)
+    assert c.truncated and c.reasoning_tokens == 7
+
+
 def test_missing_api_key_is_a_clean_error(lru_task, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(ProviderError, match="OPENAI_API_KEY"):

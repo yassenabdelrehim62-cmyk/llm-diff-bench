@@ -36,7 +36,15 @@ API_KEY_ENV = {
     "gemini": "GEMINI_API_KEY",
 }
 
-MAX_OUTPUT_TOKENS = 4096
+# "Thinking" models (Gemini 3.x, OpenAI reasoning models) spend part of the output budget on
+# hidden reasoning, so the limit has to be generous or the answer gets cut off mid-code.
+# Override with LDB_MAX_OUTPUT_TOKENS.
+DEFAULT_MAX_OUTPUT_TOKENS = {"anthropic": 16000, "gemini": 32768}
+
+
+def max_output_tokens(provider: str) -> int:
+    env = os.environ.get("LDB_MAX_OUTPUT_TOKENS")
+    return int(env) if env else DEFAULT_MAX_OUTPUT_TOKENS[provider]
 
 
 class ProviderError(Exception):
@@ -48,7 +56,10 @@ class Completion:
     text: str
     latency_s: float
     input_tokens: int | None = None
-    output_tokens: int | None = None
+    output_tokens: int | None = None      # everything billed as output, hidden reasoning included
+    reasoning_tokens: int | None = None   # the hidden-reasoning part, when the API reports it
+    finish_reason: str | None = None
+    truncated: bool = False               # stopped because it hit the output-token limit
 
 
 # A transport takes (url, headers, body) and returns the decoded JSON reply.
@@ -100,13 +111,14 @@ class _HTTPProvider(Provider):
         start = time.perf_counter()
         reply = self.transport(url, headers, body)
         latency = time.perf_counter() - start
-        text, tin, tout = self.parse_reply(reply)
-        return Completion(text=text, latency_s=latency, input_tokens=tin, output_tokens=tout)
+        completion = self.parse_reply(reply)
+        completion.latency_s = latency
+        return completion
 
     def build_request(self, prompt: str) -> tuple[str, dict, dict]:  # pragma: no cover
         raise NotImplementedError
 
-    def parse_reply(self, reply: dict) -> tuple[str, int | None, int | None]:  # pragma: no cover
+    def parse_reply(self, reply: dict) -> Completion:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -119,7 +131,7 @@ class AnthropicProvider(_HTTPProvider):
             {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
             {
                 "model": self.model,
-                "max_tokens": MAX_OUTPUT_TOKENS,
+                "max_tokens": max_output_tokens("anthropic"),
                 "messages": [{"role": "user", "content": prompt}],
             },
         )
@@ -130,7 +142,9 @@ class AnthropicProvider(_HTTPProvider):
         except (KeyError, TypeError):
             raise ProviderError(f"unexpected Anthropic reply: {str(reply)[:300]}") from None
         usage = reply.get("usage", {})
-        return text, usage.get("input_tokens"), usage.get("output_tokens")
+        stop = reply.get("stop_reason")
+        return Completion(text, 0.0, usage.get("input_tokens"), usage.get("output_tokens"),
+                          finish_reason=stop, truncated=stop == "max_tokens")
 
 
 class OpenAIProvider(_HTTPProvider):
@@ -145,11 +159,16 @@ class OpenAIProvider(_HTTPProvider):
 
     def parse_reply(self, reply):
         try:
-            text = reply["choices"][0]["message"]["content"] or ""
+            choice = reply["choices"][0]
+            text = choice["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise ProviderError(f"unexpected OpenAI reply: {str(reply)[:300]}") from None
         usage = reply.get("usage", {})
-        return text, usage.get("prompt_tokens"), usage.get("completion_tokens")
+        details = usage.get("completion_tokens_details") or {}
+        finish = choice.get("finish_reason")
+        return Completion(text, 0.0, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                          reasoning_tokens=details.get("reasoning_tokens"),
+                          finish_reason=finish, truncated=finish == "length")
 
 
 class GeminiProvider(_HTTPProvider):
@@ -161,18 +180,26 @@ class GeminiProvider(_HTTPProvider):
             {"x-goog-api-key": self.api_key},
             {
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+                "generationConfig": {"maxOutputTokens": max_output_tokens("gemini")},
             },
         )
 
     def parse_reply(self, reply):
         try:
-            parts = reply["candidates"][0]["content"]["parts"]
-            text = "".join(p.get("text", "") for p in parts)
-        except (KeyError, IndexError, TypeError):
+            candidate = reply["candidates"][0]
+            parts = candidate.get("content", {}).get("parts", [])
+            # thought summaries (if any) are flagged with "thought": true and are not the answer
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        except (KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError(f"unexpected Gemini reply: {str(reply)[:300]}") from None
         usage = reply.get("usageMetadata", {})
-        return text, usage.get("promptTokenCount"), usage.get("candidatesTokenCount")
+        visible = usage.get("candidatesTokenCount")
+        thoughts = usage.get("thoughtsTokenCount")
+        output = None if visible is None and thoughts is None else (visible or 0) + (thoughts or 0)
+        finish = candidate.get("finishReason")
+        return Completion(text, 0.0, usage.get("promptTokenCount"), output,
+                          reasoning_tokens=thoughts, finish_reason=finish,
+                          truncated=finish == "MAX_TOKENS")
 
 
 class OracleProvider(Provider):
