@@ -19,26 +19,32 @@ gemini:...        ...           ...             ...          ...
 
 ## Results
 
-First run: 19 Dec 2026, one attempt per task, on a GitHub Actions runner with the Docker sandbox.
+Run on 19 Dec 2026, one attempt per task, on a GitHub Actions runner with the Docker sandbox.
 
 | model | arabic_normalize | lru_cache | parse_duration | tasks solved | avg latency | tokens in / out* |
 |---|---|---|---|---|---|---|
-| gemini-3.6-flash | 21/21 | 19/19 | 39/39 | **3/3** | 89 s | 1,487 / 19,878 |
+| claude-sonnet-5-5 | 21/21 · 9.7 s | 19/19 · 5.9 s | 39/39 · 12.1 s | **3/3** | **9.2 s** | 1,966 / 3,720 |
+| gemini-3.6-flash | 21/21 · 174.6 s | 19/19 · 65.5 s | 39/39 · 77.2 s | **3/3** | 105.8 s | 1,487 / 14,796 |
+| gpt-6.3-astra | – | – | – | not run yet | – | – |
 
-\* Output tokens include the model's hidden reasoning.
+\* Output tokens include hidden reasoning. Gemini's parse_duration result is from a rerun, because the
+first attempt hit a temporary `503 high demand` error on Google's side.
 
 **What I learned**
 
-- Gemini 3.6 Flash solved all three tasks, and did it again on a second run (6/6 attempts), including the Arabic Unicode edge
-  cases (presentation-form ligatures, Quranic marks, Arabic-Indic digits) that depend on doing
-  the steps in the right order.
-- It thinks a lot: 72–104 seconds per task, and up to ~10.9k output tokens for a small parsing
-  function, far more than the code itself needs.
-- In my first version the output limit was 4,096 tokens. With that limit, **2 of 3 answers were cut
-  off before any code appeared**, because the model used the budget on hidden reasoning. A
-  benchmark that doesn't budget for reasoning makes thinking models look like they failed when
-  they didn't. The tool now reports these as `truncated` instead of wrong.
-- Claude and ChatGPT results: coming next.
+- **Both models got everything right.** Claude Sonnet 5.5 and Gemini 3.6 Flash passed all 79 tests,
+  including the Arabic Unicode edge cases (presentation-form ligatures, Quranic marks, Arabic-Indic
+  digits) that depend on doing the steps in the right order.
+- **The difference is cost and speed.** Claude was about **11× faster** on average (6–18× per task)
+  and used about **4× fewer output tokens**. Gemini spends most of its budget on hidden reasoning.
+- **Thinking models need a bigger output budget.** With my first limit of 4,096 tokens, 2 of 3 Gemini
+  answers were cut off before any code appeared. A benchmark that ignores this makes a thinking
+  model look like it failed when it didn't. The tool now reports these as `truncated`.
+- **Gemini's speed varies a lot between runs.** The same arabic_normalize task took 72 s in one run
+  and 175 s in another, and parse_duration used 10.9k output tokens once and 7.1k the next time.
+- **Not every error is the model's fault.** Empty API accounts and temporary server overloads now get
+  retried or reported separately, so they don't count as failed tasks.
+- ChatGPT (gpt-6.3-astra): not run yet, because the API account has no credit.
 
 ## Features
 
