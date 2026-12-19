@@ -51,6 +51,20 @@ jobs:
           if [ -f results.txt ]; then
             { echo; echo "<details><summary>Full log (test output for failures)</summary>"; echo; echo '```'; cat results.txt; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Results annotation
+        if: always()
+        run: |
+          [ -f results.json ] || exit 0
+          python3 - <<'PY'
+          import json
+          rows = json.load(open("results.json"))
+          lines = [f"{r['task']} | {r['provider']} | {r['status']} | {r['passed']}/{r['total']} | "
+                   f"{r['latency_s']}s | {r['input_tokens']}/{r['output_tokens']} tok"
+                   + (f" | {r['detail'][:160]}" if r['status'] not in ('ok',) else "")
+                   for r in rows]
+          msg = "%0A".join(l.replace("%", "%25").replace("\n", " ").replace("\r", " ") for l in lines)
+          print(f"::notice title=Benchmark results::{msg}")
+          PY
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -27,17 +27,21 @@ def summary_rows(results: list[Result]) -> tuple[list[str], list[list[str]]]:
     for r in results:
         by_provider[r.provider].append(r)
 
+    # API errors (no credit, server overload) are not the model's answer, so they are
+    # left out of "tasks solved" and listed separately.
     header = ["provider", "tasks solved", "test pass rate", "avg latency", "total tokens"]
     rows = []
     for provider, items in by_provider.items():
         solved = sum(r.solved for r in items)
+        graded = [r for r in items if r.status != "api_error"]
+        api_errors = len(items) - len(graded)
         passed = sum(r.passed for r in items)
         total = sum(r.total for r in items)
         latencies = [r.latency_s for r in items if r.latency_s is not None]
         tokens = [(r.input_tokens or 0) + (r.output_tokens or 0) for r in items]
         rows.append([
             provider,
-            f"{solved}/{len(items)}",
+            f"{solved}/{len(graded)}" + (f" ({api_errors} api error{'s' if api_errors > 1 else ''})" if api_errors else ""),
             f"{passed / total:.0%}" if total else "-",
             f"{sum(latencies) / len(latencies):.2f}s" if latencies else "-",
             str(sum(tokens)) if any(tokens) else "-",

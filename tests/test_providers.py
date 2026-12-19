@@ -111,3 +111,50 @@ def test_aliases_and_model_override(monkeypatch):
     assert make_provider("openai").model == "from-env"
     with pytest.raises(ValueError):
         make_provider("nope")
+
+
+class FlakyTransport:
+    """Fails with the given errors first, then returns the reply."""
+
+    def __init__(self, errors, reply):
+        self.errors, self.reply, self.calls = list(errors), reply, 0
+
+    def __call__(self, url, headers, body):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.reply
+
+
+GEMINI_OK = {"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}]}
+
+
+def test_retries_temporary_overload_then_succeeds(lru_task, monkeypatch):
+    monkeypatch.setenv("LDB_RETRY_DELAYS", "1,2,3")
+    slept = []
+    overload = ProviderError("HTTP 503: high demand", status=503, retryable=True)
+    t = FlakyTransport([overload, overload], GEMINI_OK)
+    p = GeminiProvider(api_key="k", transport=t, sleep=slept.append)
+    assert p.complete("hi", lru_task).text == "ok"
+    assert t.calls == 3 and slept == [1.0, 2.0] and p.retries_used == 2
+
+
+def test_gives_up_after_all_retries(lru_task, monkeypatch):
+    monkeypatch.setenv("LDB_RETRY_DELAYS", "0,0")
+    errs = [ProviderError("HTTP 503: busy", status=503, retryable=True) for _ in range(3)]
+    p = GeminiProvider(api_key="k", transport=FlakyTransport(errs, GEMINI_OK), sleep=lambda s: None)
+    with pytest.raises(ProviderError, match="after 2 retries"):
+        p.complete("hi", lru_task)
+
+
+def test_no_retry_when_account_has_no_credit(lru_task, monkeypatch):
+    monkeypatch.setenv("LDB_RETRY_DELAYS", "0,0")
+    from llm_diff_bench.providers import _is_retryable
+    assert not _is_retryable(429, '{"error": {"type": "insufficient_quota"}}')
+    assert _is_retryable(429, '{"error": {"type": "rate_limit_exceeded"}}')
+    assert _is_retryable(503, "high demand") and not _is_retryable(401, "bad key")
+    no_credit = ProviderError("HTTP 429: insufficient_quota", status=429, retryable=False)
+    t = FlakyTransport([no_credit], GEMINI_OK)
+    with pytest.raises(ProviderError):
+        GeminiProvider(api_key="k", transport=t, sleep=lambda s: None).complete("hi", lru_task)
+    assert t.calls == 1

@@ -50,6 +50,31 @@ def max_output_tokens(provider: str) -> int:
 class ProviderError(Exception):
     """The provider could not produce an answer (bad key, HTTP error, ...)."""
 
+    def __init__(self, message: str, status: int | None = None, retryable: bool = False):
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+
+
+# Server overload and rate limits are temporary; an empty account is not.
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504, 529}
+PERMANENT_MARKERS = ("insufficient_quota", "credit_balance", "billing", "exceeded your current quota")
+RETRY_DELAYS = (10, 30, 60)   # seconds; override with LDB_RETRY_DELAYS="1,2"
+
+
+def _is_retryable(status: int, body: str) -> bool:
+    if status not in RETRYABLE_STATUS:
+        return False
+    lowered = body.lower()
+    return not any(marker in lowered for marker in PERMANENT_MARKERS)
+
+
+def retry_delays() -> tuple[float, ...]:
+    env = os.environ.get("LDB_RETRY_DELAYS")
+    if env is not None:
+        return tuple(float(x) for x in env.split(",") if x.strip())
+    return RETRY_DELAYS
+
 
 @dataclass
 class Completion:
@@ -77,9 +102,12 @@ def http_post_json(url: str, headers: dict, body: dict, timeout: int = 180) -> d
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise ProviderError(f"HTTP {exc.code}: {detail}") from None
+        raise ProviderError(f"HTTP {exc.code}: {detail}", status=exc.code,
+                            retryable=_is_retryable(exc.code, detail)) from None
     except urllib.error.URLError as exc:
-        raise ProviderError(f"network error: {exc.reason}") from None
+        raise ProviderError(f"network error: {exc.reason}", retryable=True) from None
+    except TimeoutError:
+        raise ProviderError(f"request timed out after {timeout}s", retryable=True) from None
 
 
 class Provider:
@@ -98,18 +126,35 @@ class Provider:
 
 class _HTTPProvider(Provider):
     def __init__(self, model: str | None = None, api_key: str | None = None,
-                 transport: Transport | None = None):
+                 transport: Transport | None = None, sleep: Callable[[float], None] = time.sleep):
         env_model = os.environ.get(f"LDB_{self.name.upper()}_MODEL")
         super().__init__(model or env_model or DEFAULT_MODELS[self.name])
         self.api_key = api_key if api_key is not None else os.environ.get(API_KEY_ENV[self.name], "")
         self.transport = transport or http_post_json
+        self.sleep = sleep
+        self.retries_used = 0
+
+    def _send(self, url: str, headers: dict, body: dict) -> dict:
+        """Call the API, retrying temporary failures (overload, rate limits, timeouts)."""
+        delays = retry_delays()
+        for attempt in range(len(delays) + 1):
+            try:
+                return self.transport(url, headers, body)
+            except ProviderError as exc:
+                if not exc.retryable or attempt == len(delays):
+                    if attempt:
+                        raise ProviderError(f"{exc} (after {attempt} retries)", exc.status) from None
+                    raise
+                self.retries_used += 1
+                self.sleep(delays[attempt])
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def complete(self, prompt: str, task: Task) -> Completion:
         if not self.api_key:
             raise ProviderError(f"{API_KEY_ENV[self.name]} is not set")
         url, headers, body = self.build_request(prompt)
         start = time.perf_counter()
-        reply = self.transport(url, headers, body)
+        reply = self._send(url, headers, body)
         latency = time.perf_counter() - start
         completion = self.parse_reply(reply)
         completion.latency_s = latency

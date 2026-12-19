@@ -61,6 +61,16 @@ def test_report_rendering(lru_task):
     assert md.startswith("# llm-diff-bench results") and "| provider |" in md
 
 
+def test_summary_leaves_api_errors_out_of_tasks_solved(lru_task, all_tasks):
+    from llm_diff_bench.report import summary_rows
+    from llm_diff_bench.runner import Result
+    rows = summary_rows([
+        Result("a", "p", "ok", passed=3), Result("b", "p", "ok", passed=2),
+        Result("c", "p", "api_error", detail="HTTP 503"),
+    ])[1]
+    assert rows[0][1] == "2/2 (1 api error)"
+
+
 def test_cli_validate(tasks_dir, capsys):
     assert main(["--tasks-dir", str(tasks_dir), "validate"]) == 0
     assert capsys.readouterr().out.count("[OK ]") == 3
