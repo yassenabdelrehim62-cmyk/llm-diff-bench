@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-diff-bench"
+version = "0.1.0"
+description = "Send the same coding task to Claude, ChatGPT and Gemini, run real tests against each answer, and compare the results."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Yassen Mahmoud" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+llm-diff-bench = "llm_diff_bench.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+llm_diff_bench = ["Dockerfile.runner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,4 @@
+name = "lru_cache"
+description = "An O(1) LRU cache with eviction reporting and non-mutating lookups"
+target_file = "lru.py"
+timeout = 60

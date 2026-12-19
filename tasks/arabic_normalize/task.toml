@@ -1,0 +1,4 @@
+name = "arabic_normalize"
+description = "Normalize Arabic text for search: diacritics, alef forms, ligatures, Arabic digits"
+target_file = "arabic_normalize.py"
+timeout = 60

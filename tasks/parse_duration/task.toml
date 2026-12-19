@@ -1,0 +1,4 @@
+name = "parse_duration"
+description = "Parse human durations like '1h30m' or '2d 4h' with strict validation"
+target_file = "duration.py"
+timeout = 60
