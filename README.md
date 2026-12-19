@@ -29,7 +29,7 @@ First run: 19 Dec 2026, one attempt per task, on a GitHub Actions runner with th
 
 **What I learned**
 
-- Gemini 3.6 Flash solved all three tasks on the first try, including the Arabic Unicode edge
+- Gemini 3.6 Flash solved all three tasks, and did it again on a second run (6/6 attempts), including the Arabic Unicode edge
   cases (presentation-form ligatures, Quranic marks, Arabic-Indic digits) that depend on doing
   the steps in the right order.
 - It thinks a lot: 72–104 seconds per task, and up to ~10.9k output tokens for a small parsing
